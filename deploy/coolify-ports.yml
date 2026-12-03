@@ -1,0 +1,10 @@
+# Copy to /data/coolify/source/docker-compose.custom.yml BEFORE running Coolify's installer.
+# Dashboard (8000) and realtime (6001, 6002) on the loopback only: Docker publishes ports past ufw,
+# so without this they are open to the Internet. Reach them through the reverse proxy or an SSH tunnel.
+# !override replaces the port list of Coolify's docker-compose.prod.yml instead of appending to it.
+services:
+  coolify:
+    ports: !override
+      - "127.0.0.1:8000:8080"
+      - "127.0.0.1:6001:6001"
+      - "127.0.0.1:6002:6002"

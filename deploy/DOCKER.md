@@ -38,6 +38,16 @@ Back to systemd: `docker compose down`, check that nothing listens on UDP 60000 
 
 ## Coolify
 
-Docker Compose resource from this repository, proxy of the server set to **None** (Caddy keeps 80 and 443),
-environment variables `SPLATOON_UID` and `SPLATOON_GID`. Coolify renames the container: tools find it by its compose
-service label, `docker ps --filter label=com.docker.compose.service=splatoon-nex`.
+Before the installer, copy `coolify-ports.yml` to `/data/coolify/source/docker-compose.custom.yml`: Coolify's
+dashboard and realtime ports then listen on 127.0.0.1 only.
+
+Right after the installation, stop the server's proxy and set it to **None** (Caddy keeps 80 and 443). With 80 and
+443 free, Coolify starts Traefik on its own, also on 8080.
+
+Docker Compose resource from this repository. Coolify does not detect the `${SPLATOON_...}` variables of the compose
+file: add `SPLATOON_UID` and `SPLATOON_GID` by hand in its environment variables (and the three test variables for a
+trial run). Coolify renames the container: tools find it by its compose service label,
+`docker ps --filter label=com.docker.compose.service=splatoon-nex`. Its Stop button removes the container.
+
+Coolify adds `ARG` lines to the Dockerfile; they do not change the binary. A checkout with CRLF line endings (Windows,
+`core.autocrlf=true`) gives a binary that differs only in its Go build ID.
