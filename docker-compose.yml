@@ -16,7 +16,8 @@ services:
       - /var/lib/splatoon:/var/lib/splatoon
       - /var/log/splatoon:/var/log/splatoon
       - /etc/localtime:/etc/localtime:ro        # log times in the host's zone, as under systemd
-    command: ["--config", "/opt/splatoon/server.json", "--log", "/var/log/splatoon/nexserver-go.log"]
+    # The defaults are the live server. A trial on other ports: a config and a log of its own, and its HTTP port below.
+    command: ["--config", "${SPLATOON_CONFIG:-/opt/splatoon/server.json}", "--log", "${SPLATOON_LOG:-/var/log/splatoon/nexserver-go.log}"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:${SPLATOON_HTTP_PORT:-60002}/health"]
       interval: 30s
