@@ -35,10 +35,10 @@ class SetIntegrity(unittest.TestCase):
 class FakeTarget:
     """Records each command; answers like a server whose check passes (or not)."""
 
-    def __init__(self, check_passes: bool = True):
+    def __init__(self, check_passes: bool = True, container: str = None):
         parser = argparse.ArgumentParser()
         add_target_args(parser)
-        self.real = Target(parser.parse_args(["--host", "root@203.0.113.10"]))
+        self.real = Target(parser.parse_args(["--host", "root@203.0.113.10"] + (["--container", container] if container else [])))
         self.check_passes, self.commands = check_passes, []
 
     def __getattr__(self, name):
@@ -66,7 +66,7 @@ class Run(unittest.TestCase):
         set_integrity.time.sleep = self.sleep
 
     def changes(self, target):
-        return [c for c in target.commands if c.startswith(("mv ", "cp ")) or "systemctl restart" in c]
+        return [c for c in target.commands if c.startswith(("mv ", "cp ")) or "restart" in c]
 
     def test_the_dry_run_asks_the_go_binary_and_changes_nothing(self):
         target = FakeTarget()
@@ -85,6 +85,18 @@ class Run(unittest.TestCase):
                                      "systemctl restart splatoon-nex-go")
         check = next(i for i, c in enumerate(target.commands) if "--check-config" in c)
         self.assertLess(check, target.commands.index(changes[0]))
+
+    def test_in_docker_the_running_image_checks_and_the_container_restarts(self):
+        target = FakeTarget(container="splatoon-nex")
+        set_integrity.run(target, "enforce", "0.1.5=" + "c" * 64, "0.1.5", apply=True)
+        check = next(c for c in target.commands if "--check-config" in c)
+        self.assertIn("label=com.docker.compose.service=splatoon-nex", check)
+        self.assertIn('docker exec "$c" /usr/local/bin/splatoon-nex --config /opt/splatoon/server.json.new', check)
+        self.assertNotIn("runuser", check)
+        restart = self.changes(target)[1]
+        self.assertTrue(restart.startswith("mv /opt/splatoon/server.json.new /opt/splatoon/server.json && { c=$(docker ps"))
+        self.assertTrue(restart.endswith('docker restart "$c"'))
+        self.assertFalse(any("systemctl" in c for c in target.commands))
 
     def test_a_refused_file_is_removed_and_nothing_changes(self):
         target = FakeTarget(check_passes=False)

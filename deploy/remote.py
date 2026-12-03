@@ -13,6 +13,7 @@ def add_target_args(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--key", help="SSH private key (default: your ssh agent / ~/.ssh)")
     group.add_argument("--remote-root", default="/opt/splatoon", help="folder holding go/ and server.json")
     group.add_argument("--service", default="splatoon-nex-go", help="systemd unit of the live server")
+    group.add_argument("--container", help="compose service of the live server when it runs in Docker (replaces --service)")
     group.add_argument("--user", default="splatoon", help="system user the service runs as")
     group.add_argument("--db", default="/var/lib/splatoon/accounts.sqlite3", help="accounts database path on the server")
     group.add_argument("--remote-log", default="/var/log/splatoon/nexserver-go.log")
@@ -27,6 +28,7 @@ class Target:
         self.key = args.key
         self.root = args.remote_root.rstrip("/")
         self.service = args.service
+        self.container = args.container
         self.user = args.user
         self.db = args.db
         self.log = args.remote_log
@@ -37,6 +39,27 @@ class Target:
     @property
     def config(self) -> str:
         return f"{self.root}/server.json"
+
+    @property
+    def unit(self) -> str:
+        return f"container of compose service {self.container}" if self.container else f"systemd unit {self.service}"
+
+    def in_container(self, command: str) -> str:
+        """Shell command that runs `command` with $c set to the one running container of the compose service.
+
+        Found by its compose label: Coolify adds a suffix to container names. Fails when none or several run."""
+        name = self.container
+        find = (f"c=$(docker ps -q --filter label=com.docker.compose.service={name}); "
+                f'[ "$(echo $c | wc -w)" = 1 ] || {{ echo "expected one running {name} container, found: $c" >&2; false; }}')
+        return f"{{ {find}; }} && {command}"
+
+    def restart_command(self) -> str:
+        return self.in_container('docker restart "$c"') if self.container else f"systemctl restart {self.service}"
+
+    def state_command(self) -> str:
+        if self.container:
+            return self.in_container("docker inspect -f '{{.State.Status}}' \"$c\"")
+        return f"systemctl is-active {self.service}"
 
     def _ssh_options(self) -> list:
         options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]

@@ -56,17 +56,20 @@ def main() -> None:
 def checked(target: Target, go: Go, path: str) -> None:
     """Stops (non-zero exit of the remote command) when the server would refuse this file."""
     # stderr is kept apart: Target.ssh shows it when the binary refuses the file
-    print("config check:", target.ssh(go.as_service_user(f"{go.binary} --config {path} --check-config")).strip())
+    if target.container:   # the binary of the running image, as its user: the host may hold an older one
+        command = target.in_container(f'docker exec "$c" /usr/local/bin/splatoon-nex --config {path} --check-config')
+    else:
+        command = go.as_service_user(f"{go.binary} --config {path} --check-config")
+    print("config check:", target.ssh(command).strip())
 
 
 def run(target: Target, mode: str, release: str, min_client_version: str, apply: bool) -> None:
     go = Go(target)
-    service = target.service
     before = json.loads(target.ssh(f"cat {target.config}"))
     config = edited(before, mode, release, min_client_version)
     for key in ("integrity_mode", "integrity_releases", "min_client_version"):   # never the other keys: some are secret
         print(f"{key}: {json.dumps(before.get(key))} -> {json.dumps(config.get(key))}")
-    print("unit:", service)
+    print("restarts:", target.unit)
 
     new, stamp = f"{target.config}.new", time.strftime("%Y%m%d-%H%M%S")
     write = f"cat > {new} && chmod --reference={target.config} {new} && chown --reference={target.config} {new}"
@@ -82,11 +85,11 @@ def run(target: Target, mode: str, release: str, min_client_version: str, apply:
         return
 
     target.ssh(f"cp -p {target.config} {target.config}.bak-{stamp}")
-    target.ssh(f"mv {new} {target.config} && systemctl restart {service}")
+    target.ssh(f"mv {new} {target.config} && {target.restart_command()}")
     time.sleep(6)
-    print("service:", target.ssh(f"systemctl is-active {service}", check=False).strip())
+    print("state:", target.ssh(target.state_command(), check=False).strip())
     print("health:", target.health())
-    print(f"undo: cp -p {target.config}.bak-{stamp} {target.config} && systemctl restart {service}")
+    print(f"undo: cp -p {target.config}.bak-{stamp} {target.config} && {target.restart_command()}")
 
 
 if __name__ == "__main__":
