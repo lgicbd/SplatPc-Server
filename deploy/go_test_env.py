@@ -4,6 +4,7 @@
     py -3 deploy/go_test_env.py install --host root@SERVER [--key KEY] --apply    build, install and start the test unit
     py -3 deploy/go_test_env.py stop --host root@SERVER [--key KEY] --apply       stop it and close its UDP ports
     py -3 deploy/go_test_env.py status --host root@SERVER [--key KEY]
+    py -3 deploy/go_test_env.py install --files-only ... --apply   config and database copy only, for a trial container
 
 The test unit (splatoon-nex-go-test, never enabled at boot) runs the binary built from this repository on UDP --test-port and
 --test-port + 1 (opened in ufw) and HTTP --test-port + 2 (server loopback only: ssh -L). Its server.json is the live
@@ -17,7 +18,7 @@ import shlex
 import sys
 import time
 
-from go_server import BINARY, build
+from go_server import BINARY, Go, build
 from remote import Target, add_target_args
 
 TEST_SERVICE = "splatoon-nex-go-test"
@@ -87,18 +88,20 @@ def status(target: Target, env: TestEnv) -> None:
     print(target.ssh(f"grep -E ' (ERROR|CRITICAL) ' {env.log} 2>/dev/null | tail -3", check=False).strip() or "no error in the test log")
 
 
-def install(target: Target, env: TestEnv, apply: bool) -> None:
+def install(target: Target, env: TestEnv, apply: bool, files_only: bool = False) -> None:
     config = test_config(json.loads(target.ssh(f"cat {target.config}")), env)
     print(f"test server: UDP {env.port}-{env.port + 1}, HTTP {env.port + 2}, database {env.db}, integrity log, no NAT check")
     status(target, env)
     if not apply:
-        print("\nDry run only: nothing changed. --apply builds the binary and starts the test unit.")
+        print("\nDry run only: nothing changed. --apply " + ("writes the config and the database copy, opens the ports."
+                                                             if files_only else "builds the binary and starts the test unit."))
         return
-    build()
     user = target.user
     target.ssh(f"install -d -o {user} -g {user} -m 755 {env.dir}")
-    target.scp([str(BINARY)], f"{env.binary}.new")
-    target.ssh(f"chown {user}: {env.binary}.new && chmod 755 {env.binary}.new && mv {env.binary}.new {env.binary}")
+    if not files_only:
+        build()
+        target.scp([str(BINARY)], f"{env.binary}.new")
+        target.ssh(f"chown {user}: {env.binary}.new && chmod 755 {env.binary}.new && mv {env.binary}.new {env.binary}")
     target.ssh(f"systemctl stop {TEST_SERVICE} 2>/dev/null; true")
     copy = (f"import sqlite3; s=sqlite3.connect('file:{target.db}?mode=ro', uri=True); d=sqlite3.connect('{env.db}'); "
             "s.backup(d); d.close(); s.close()")
@@ -106,9 +109,14 @@ def install(target: Target, env: TestEnv, apply: bool) -> None:
                f"runuser -u {user} -- {target.python} -c {shlex.quote(copy)} && chmod 600 {env.db}")
     target.ssh(f"cat > {env.config}.new && chown {user}: {env.config}.new && chmod 600 {env.config}.new "
                f"&& mv {env.config}.new {env.config}", stdin=json.dumps(config, indent=1))
-    print("config check:", target.ssh(f"runuser -u {user} -- {env.binary} --config {env.config} --check-config 2>&1").strip())
-    target.ssh(f"cat > /etc/systemd/system/{TEST_SERVICE}.service && systemctl daemon-reload", stdin=env.unit())
+    binary = Go(target).binary if files_only else env.binary   # the live binary only reads the file here
+    print("config check:", target.ssh(f"runuser -u {user} -- {binary} --config {env.config} --check-config 2>&1").strip())
     target.ssh(env.firewall("allow"))
+    if files_only:
+        print(f"\nFiles ready, UDP {env.port}-{env.port + 1} open. Run the container with SPLATOON_CONFIG={env.config} "
+              f"SPLATOON_LOG={env.log} SPLATOON_HTTP_PORT={env.port + 2}; `stop --apply` closes the ports afterwards.")
+        return
+    target.ssh(f"cat > /etc/systemd/system/{TEST_SERVICE}.service && systemctl daemon-reload", stdin=env.unit())
     target.ssh(f"systemctl restart {TEST_SERVICE}")
     time.sleep(3)
     status(target, env)
@@ -129,11 +137,13 @@ def main() -> None:
     add_target_args(parser)
     parser.add_argument("--apply", action="store_true", help="do it (default: dry run)")
     parser.add_argument("--test-port", type=int, default=60100, help="auth port of the test server; secure and HTTP are the next two")
+    parser.add_argument("--files-only", action="store_true",
+                        help="install: config, database copy and ports only, no binary nor unit (for a trial container)")
     args = parser.parse_args()
     target = Target(args)
     env = TestEnv(target, args.test_port)
     if args.step == "install":
-        install(target, env, args.apply)
+        install(target, env, args.apply, args.files_only)
     elif args.step == "stop":
         stop(target, env, args.apply)
     else:
