@@ -113,13 +113,44 @@ def mirror(archives: list, mirrors: list, key_file: str, keep: int) -> None:
         print(f"mirror {place}: {len(added)} added, encrypted")
 
 
-def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: list, key_file: str, alert: bool = False) -> None:
-    local.mkdir(parents=True, exist_ok=True)
+def verify(local: pathlib.Path, mirrors: list, key_file: str) -> None:
+    """Each encrypted copy decrypts to the exact archive fetched here; nothing else, in clear, sits in the mirror."""
+    problems = 0
+    for place in map(pathlib.Path, mirrors):
+        files = sorted(p for p in place.rglob("*") if p.is_file())
+        foreign = [p.name for p in files if not p.name.endswith(SUFFIX)]
+        good = 0
+        for copy in (p for p in files if p.name.endswith(SUFFIX)):
+            name = copy.name.removesuffix(SUFFIX)
+            expected = (local / f"{name}.sha256").read_text().split()[0] if (local / f"{name}.sha256").exists() else None
+            actual = hashlib.sha256(fernet(key_file).decrypt(copy.read_bytes())).hexdigest()
+            if actual == expected:
+                good += 1
+            else:
+                problems += 1
+                print(f"  {copy.name}: decrypts to sha256 {actual[:16]}..., expected {expected and expected[:16]}")
+        problems += len(foreign)
+        print(f"mirror {place}: {good} encrypted copies identical to the archives here"
+              + (f"; NOT ENCRYPTED, remove: {foreign}" if foreign else "; no file in clear"))
+    if problems:
+        sys.exit(f"{problems} problem(s) in the mirrors")
+
+
+def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: list, key_file: str, alert: bool = False,
+          dry_run: bool = False) -> None:
+    if not dry_run:
+        local.mkdir(parents=True, exist_ok=True)
     listing = ssh_bytes(target, f"ls -1 {out}")
     if listing.returncode != 0:
         sys.exit("cannot list the server's backups:\n" + listing.stderr.decode(errors="replace"))
     names = sorted(n for n in listing.stdout.decode().split() if n.startswith("splatoon-") and n.endswith(".tar.gz"))
     missing = [n for n in names if not (local / n).exists()]
+    if dry_run:
+        print(f"server has {len(names)} archives, {len(missing)} to fetch: {missing}")
+        for place in map(pathlib.Path, mirrors):
+            print(f"mirror {place}: " + ("encrypted copies go here" if pathlib.Path(place.anchor).exists() else "drive absent, skipped"))
+        print("Dry run only: nothing downloaded nor written.")
+        return
     for name in missing:
         data = ssh_bytes(target, f"cat {out}/{name}").stdout
         digest = ssh_bytes(target, f"cat {out}/{name}.sha256").stdout.decode().split()[0]
@@ -160,7 +191,11 @@ def main() -> None:
     steps.choices["fetch"].add_argument("--out", required=True, help="folder of the plain archives (never a synced or git folder)")
     steps.choices["fetch"].add_argument("--mirror", action="append", default=[], help="folder that gets encrypted copies (repeatable)")
     steps.choices["fetch"].add_argument("--alert", action="store_true", help="show failures and stale backups in a window")
-    for name in ("fetch", "keygen", "decrypt"):
+    steps.choices["fetch"].add_argument("--dry-run", action="store_true", help="list what would be fetched, write nothing")
+    check = steps.add_parser("verify", help="each encrypted copy decrypts to the archive fetched here, nothing in clear")
+    check.add_argument("--out", required=True, help="folder of the plain archives")
+    check.add_argument("--mirror", action="append", required=True, help="mirror to check (repeatable)")
+    for name in ("fetch", "keygen", "decrypt", "verify"):
         (steps.choices.get(name) or steps.add_parser(name)).add_argument("--key-file", required=name != "fetch",
                                                                          help="key of the encrypted copies")
     steps.choices["decrypt"].add_argument("file", help="the .fernet file")
@@ -181,6 +216,9 @@ def main() -> None:
         target.write_bytes(fernet(args.key_file).decrypt(source.read_bytes()))
         print("decrypted:", target)
         return
+    if args.step == "verify":
+        verify(pathlib.Path(args.out), args.mirror, args.key_file)
+        return
 
     target = Target(args)
     if args.step == "install":
@@ -190,7 +228,7 @@ def main() -> None:
     else:
         local = pathlib.Path(args.out)
         try:
-            fetch(target, args.remote_dir, local, args.keep, args.mirror, args.key_file, args.alert)
+            fetch(target, args.remote_dir, local, args.keep, args.mirror, args.key_file, args.alert, args.dry_run)
         except (SystemExit, Exception) as error:
             local.mkdir(parents=True, exist_ok=True)
             note(local, f"{time.strftime('%Y-%m-%d %H:%M')} FAILED: {error}", args.alert)
