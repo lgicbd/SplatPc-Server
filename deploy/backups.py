@@ -113,7 +113,7 @@ def mirror(archives: list, mirrors: list, key_file: str, keep: int) -> None:
         print(f"mirror {place}: {len(added)} added, encrypted")
 
 
-def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: list, key_file: str) -> None:
+def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: list, key_file: str, alert: bool = False) -> None:
     local.mkdir(parents=True, exist_ok=True)
     listing = ssh_bytes(target, f"ls -1 {out}")
     if listing.returncode != 0:
@@ -135,25 +135,37 @@ def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: lis
     summary = f"{time.strftime('%Y-%m-%d %H:%M')} fetched {len(missing)}, server has {len(names)}, newest {newest}"
     if age is None or age > 36:
         summary += " -- WARNING: no server backup for more than 36 h, check the timer (backups.py status)"
-    print(summary)
+    note(local, summary, alert and "WARNING" in summary)
+
+
+def note(local: pathlib.Path, text: str, alert: bool) -> None:
+    """fetch.log keeps every run; --alert also shows problems in a window (the scheduled task has no console)."""
+    print(text)
     with open(local / "fetch.log", "a", encoding="utf-8") as log:
-        log.write(summary + "\n")
+        log.write(text + "\n")
+    if alert and sys.platform == "win32":
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(0, text, "Splatoon backups", 0x30)
 
 
 def main() -> None:
-    # no abbreviations: --key (SSH) must reach the target options, not be taken for --key-file
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
-    parser.add_argument("step", choices=["install", "status", "fetch", "keygen", "decrypt"])
-    parser.add_argument("file", nargs="?", help="decrypt: the .fernet file")
-    parser.add_argument("--host", help="SSH target, for example root@203.0.113.10")
-    parser.add_argument("--remote-dir", default="/var/backups/splatoon", help="archives on the server")
-    parser.add_argument("--keep", type=int, default=30, help="archives kept on the server (install) or here (fetch)")
-    parser.add_argument("--apply", action="store_true", help="install: do it (default: dry run)")
-    parser.add_argument("--out", help="fetch: local folder of the plain archives (never a synced or git folder)")
-    parser.add_argument("--mirror", action="append", default=[], help="fetch: folder that gets encrypted copies (repeatable)")
-    parser.add_argument("--key-file", help="key of the encrypted copies (keygen writes it)")
-    parser.add_argument("--to", default=".", help="decrypt: folder for the decrypted archive")
-    args, rest = parser.parse_known_args()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    steps = parser.add_subparsers(dest="step", required=True)
+    for name in ("install", "status", "fetch"):
+        step = steps.add_parser(name, allow_abbrev=False)   # --key is the SSH key, never short for --key-file
+        add_target_args(step)
+        step.add_argument("--remote-dir", default="/var/backups/splatoon", help="archives on the server")
+        step.add_argument("--keep", type=int, default=30, help="archives kept on the server (install) or here (fetch)")
+    steps.choices["install"].add_argument("--apply", action="store_true", help="do it (default: dry run)")
+    steps.choices["fetch"].add_argument("--out", required=True, help="folder of the plain archives (never a synced or git folder)")
+    steps.choices["fetch"].add_argument("--mirror", action="append", default=[], help="folder that gets encrypted copies (repeatable)")
+    steps.choices["fetch"].add_argument("--alert", action="store_true", help="show failures and stale backups in a window")
+    for name in ("fetch", "keygen", "decrypt"):
+        (steps.choices.get(name) or steps.add_parser(name)).add_argument("--key-file", required=name != "fetch",
+                                                                         help="key of the encrypted copies")
+    steps.choices["decrypt"].add_argument("file", help="the .fernet file")
+    steps.choices["decrypt"].add_argument("--to", default=".", help="folder for the decrypted archive")
+    args = parser.parse_args()
 
     if args.step == "keygen":
         from cryptography.fernet import Fernet
@@ -170,15 +182,19 @@ def main() -> None:
         print("decrypted:", target)
         return
 
-    target_parser = argparse.ArgumentParser()
-    add_target_args(target_parser)
-    target = Target(target_parser.parse_args(["--host", args.host] + rest))
+    target = Target(args)
     if args.step == "install":
         install(target, args.remote_dir, args.keep, args.apply)
     elif args.step == "status":
         status(target, args.remote_dir)
     else:
-        fetch(target, args.remote_dir, pathlib.Path(args.out), args.keep, args.mirror, args.key_file)
+        local = pathlib.Path(args.out)
+        try:
+            fetch(target, args.remote_dir, local, args.keep, args.mirror, args.key_file, args.alert)
+        except (SystemExit, Exception) as error:
+            local.mkdir(parents=True, exist_ok=True)
+            note(local, f"{time.strftime('%Y-%m-%d %H:%M')} FAILED: {error}", args.alert)
+            raise
 
 
 if __name__ == "__main__":
