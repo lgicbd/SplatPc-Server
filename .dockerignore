@@ -1,0 +1,7 @@
+# Only go.mod, go.sum, cmd/ and internal/ are needed to build; never send data or secrets to the builder.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go
