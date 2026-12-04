@@ -10,6 +10,7 @@
 fetch downloads every server archive this PC does not have yet, checks it (sha256, database integrity, row counts) and
 copies it, encrypted with the key file (Fernet, from the cryptography package), to each --mirror whose drive is present.
 Keep a copy of the key file away from this PC (password manager, paper): without it the mirrors cannot be read.
+Its log line also says whether the server's Coolify is behind the latest release or hit by an advisory (coolify_check.py).
 """
 import argparse
 import hashlib
@@ -21,6 +22,7 @@ import sys
 import tarfile
 import time
 
+import coolify_check
 from backup import ssh_bytes
 from remote import Target, add_target_args
 
@@ -166,6 +168,7 @@ def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: lis
     summary = f"{time.strftime('%Y-%m-%d %H:%M')} fetched {len(missing)}, server has {len(names)}, newest {newest}"
     if age is None or age > 36:
         summary += " -- WARNING: no server backup for more than 36 h, check the timer (backups.py status)"
+    summary += " | " + coolify_check.check(target)
     note(local, summary, alert and "WARNING" in summary)
 
 
