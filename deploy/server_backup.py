@@ -4,7 +4,7 @@
 Writes <out>/splatoon-<stamp>.tar.gz and its .sha256: a consistent copy of the accounts database (sqlite3 backup API,
 safe while the server writes), the configuration files and info.json (row counts, integrity). Keeps the last --keep
 archives, so a PC switched off for days fetches the missed ones later (deploy/backups.py fetch). Standard library only.
-Root only: an archive holds the accounts and admin_token.
+Root only: an archive holds the accounts, admin_token and Coolify's .env (its keys and database password).
 """
 import argparse
 import hashlib
@@ -20,7 +20,7 @@ import tempfile
 import time
 
 FILES = ["/opt/splatoon/server.json", "/etc/systemd/system/splatoon-nex-go.service", "/etc/caddy/Caddyfile",
-         "/etc/netplan", "/etc/ufw/user.rules", "/etc/ufw/user6.rules"]
+         "/etc/netplan", "/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/data/coolify/source/.env"]
 
 
 def snapshot(database: str, copy: pathlib.Path) -> dict:
