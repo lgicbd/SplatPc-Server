@@ -160,7 +160,9 @@ def fetch(target: Target, out: str, local: pathlib.Path, keep: int, mirrors: lis
         (local / f"{name}.partial").write_bytes(data)
         (local / f"{name}.partial").replace(local / name)
         (local / f"{name}.sha256").write_text(f"{digest}  {name}\n")
-        print(f"{name}: ok, " + ", ".join(f"{t} {c}" for t, c in info["database"]["rows"].items()))
+        print(f"{name}: ok, " + ", ".join(f"{t} {c}" for t, c in info["database"]["rows"].items())
+              + "".join(f"; postgres {db} " + (f"FAILED {pg['error']}" if "error" in pg else ", ".join(f"{t} {c}" for t, c in pg["rows"].items()))
+                        for db, pg in info.get("postgres", {}).items()))
     keep_last(local, "splatoon-*.tar.gz", keep)
     mirror(sorted(local.glob("splatoon-*.tar.gz")), mirrors, key_file, keep)
     newest = names[-1] if names else None
